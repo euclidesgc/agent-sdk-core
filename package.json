@@ -1,6 +1,6 @@
 {
-  "name": "@codewithdan/agent-sdk-core",
-  "version": "0.7.0",
+  "name": "@euclidesgc/agent-sdk-core",
+  "version": "0.7.0-board.1",
   "description": "Shared foundation for AI coding agent SDK integration (Copilot, Claude Code, Codex, OpenCode, Hermes, OpenClaw, Grok)",
   "type": "module",
   "main": "dist/index.js",
@@ -74,7 +74,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DanWahlin/agent-sdk-core.git"
+    "url": "git+https://github.com/euclidesgc/agent-sdk-core.git"
   },
   "license": "MIT"
 }
