@@ -23,7 +23,7 @@ export interface ClaudeProviderOptions {
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
 }
 
-type ClaudePermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk';
+type ClaudePermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk' | 'auto';
 
 type ClaudeImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
@@ -375,11 +375,13 @@ export class ClaudeProvider implements AgentProvider {
     const effort = config.effort;
     const mcpServers = config.mcpServers && Object.keys(config.mcpServers).length ? config.mcpServers : undefined;
     // Per-session permissions: 'bypass' skips every check (the SDK requires the explicit
-    // allowDangerouslySkipPermissions flag); 'ask' uses 'default' so edits reach canUseTool too.
+    // allowDangerouslySkipPermissions flag); 'ask' uses 'default' so edits reach canUseTool too;
+    // 'auto' is Claude Code's auto mode (a classifier decides; canUseTool only when it cannot).
     const bypass = config.permissions === 'bypass';
     const permissionMode: ClaudePermissionMode = bypass ? 'bypassPermissions'
       : config.permissions === 'ask' ? 'default'
-        : this.permissionMode;
+        : config.permissions === 'auto' ? 'auto'
+          : this.permissionMode;
     const spawnFn = this.spawnFn;
     const canUseTool = bypass ? undefined : claudeCanUseTool(config.hooks?.onPermissionRequest);
     let sessionId: string | null = config.resumeSessionId || null;
