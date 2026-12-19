@@ -13,6 +13,7 @@ import type {
 import { diagnoseError, formatDiagnostic } from './diagnostics.js';
 import { importOptionalPeer } from './peer-deps.js';
 import { getSafeExtension, isAttachmentSizeValid } from './validation.js';
+import { createUsageTracker, sumTokens } from './usage.js';
 
 export interface ClaudeProviderOptions {
   model?: string;
@@ -386,6 +387,14 @@ export class ClaudeProvider implements AgentProvider {
     let sawResult = false; // the last query got a `result` message (send rejects without one)
     let toolUses: ClaudeToolUses = new Map(); // tool_use_id → { name, command } (state of mapClaudeMessage)
     let resultError: string | undefined; // the last query's `result` was `success` with is_error (send rejects with it)
+    // Tokens are summed from each assistant message (deduplicated by message id: the SDK repeats
+    // the message once per content block); the context is the latest main-loop message.
+    // total_cost_usd is cumulative for one query() and may carry the earlier turns of a resumed
+    // session, so a lower total means a fresh count (added), a higher one the same running count
+    // (only the difference is added).
+    const usage = createUsageTracker(config.onUsage);
+    let costTotal = 0;
+    let lastQueryCost = 0;
 
     // Mutex — Claude SDK doesn't support concurrent queries
     let queryLock: Promise<void> = Promise.resolve();
@@ -437,6 +446,18 @@ export class ClaudeProvider implements AgentProvider {
 
           case 'assistant':
           case 'user': {
+            if (message.type === 'assistant' && usage && message.message?.usage) {
+              const u = message.message.usage;
+              usage.call(message.message.id, {
+                inputTokens: u.input_tokens, outputTokens: u.output_tokens,
+                cacheReadTokens: u.cache_read_input_tokens, cacheWriteTokens: u.cache_creation_input_tokens,
+              });
+              if (!message.parent_tool_use_id) {
+                usage.model(message.message.model);
+                usage.context(sumTokens(u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens));
+              }
+              usage.emit();
+            }
             const mapped = mapClaudeMessage(message, toolUses);
             toolUses = mapped.toolUses;
             for (const event of mapped.events) onEvent({ id: uuid(), contextId, timestamp: Date.now(), ...event });
@@ -461,6 +482,20 @@ export class ClaudeProvider implements AgentProvider {
 
           case 'result':
             sawResult = true;
+            if (usage) {
+              const total = message.total_cost_usd;
+              // Crash/startup-error results may carry a zeroed total: skip it, keep the reference.
+              if (typeof total === 'number' && total > 0) {
+                costTotal += total >= lastQueryCost ? total - lastQueryCost : total;
+                lastQueryCost = total;
+                usage.cost(costTotal);
+              }
+              const windows = Object.values(message.modelUsage ?? {})
+                .map(m => m?.contextWindow)
+                .filter((w): w is number => typeof w === 'number' && w > 0);
+              if (windows.length) usage.context(undefined, Math.max(...windows));
+              usage.emit();
+            }
             if ('subtype' in message && message.subtype === 'success') {
               if (message.is_error === true) {
                 resultError = typeof message.result === 'string' && message.result.trim() ? message.result : 'claude query failed';

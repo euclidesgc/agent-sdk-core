@@ -24,4 +24,5 @@ export type {
   AgentSessionPermissions,
   AgentAttachment,
   AgentResult,
+  AgentUsageReport,
 } from './providers.js';

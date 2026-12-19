@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createUsageTracker, sumTokens, type UsageTracker } from './usage.js';
 import { v4 as uuid } from 'uuid';
 import type { OpencodeClient } from '@opencode-ai/sdk';
 import type { Event as OpenCodeEvent, Part as OpenCodePart } from '@opencode-ai/sdk';
@@ -144,6 +145,7 @@ export class OpenCodeProvider implements AgentProvider {
     // Subscribe to SSE for real-time events
     let sseStream: AsyncGenerator<OpenCodeEvent> | null = null;
     let sseLoopDone: Promise<void> | null = null;
+    const usage = createUsageTracker(config.onUsage);
     let sseAbortController: AbortController | null = null;
     let hasSse = false;
     let destroyed = false;
@@ -170,7 +172,7 @@ export class OpenCodeProvider implements AgentProvider {
                 .catch((err: unknown) => console.warn(`[opencode-provider] could not approve permission ${permissionID}: ${err instanceof Error ? err.message : String(err)}`));
               continue;
             }
-            mapOpenCodeEvent(sessionId, event, config.contextId, config.onEvent);
+            mapOpenCodeEvent(sessionId, event, config.contextId, config.onEvent, usage);
           }
         } catch {
           // SSE connection lost — non-critical, prompt() still returns final result
@@ -312,8 +314,19 @@ export function mapOpenCodeEvent(
   event: OpenCodeEvent,
   contextId: string,
   onEvent: AgentSessionConfig['onEvent'],
+  usage?: UsageTracker | null,
 ): void {
   switch (event.type) {
+    // Each step-finish part is one model call (tokens + USD cost, keyed by part id since the part
+    // can be sent again); the assistant message names the model.
+    case 'message.updated': {
+      const info = event.properties?.info;
+      if (usage && info?.sessionID === sessionId && info.role === 'assistant' && info.modelID) {
+        usage.model(info.providerID ? `${info.providerID}/${info.modelID}` : info.modelID);
+      }
+      break;
+    }
+
     case 'message.part.updated': {
       const { part, delta } = event.properties;
       if (part.sessionID !== sessionId) return;
@@ -354,6 +367,18 @@ export function mapOpenCodeEvent(
               content: state.error,
               timestamp: Date.now(),
             });
+          }
+          break;
+        }
+        case 'step-finish': {
+          const t = part.tokens;
+          if (usage && t) {
+            usage.call(part.id, {
+              inputTokens: t.input, outputTokens: t.output, reasoningTokens: t.reasoning,
+              cacheReadTokens: t.cache?.read, cacheWriteTokens: t.cache?.write, costUsd: part.cost,
+            });
+            usage.context(sumTokens(t.input, t.cache?.read, t.cache?.write, t.output));
+            usage.emit();
           }
           break;
         }
