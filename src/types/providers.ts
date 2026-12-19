@@ -59,6 +59,8 @@ export interface AgentSessionConfig {
   effort?: AgentSessionEffort;
   /** Remote MCP servers for this session only, keyed by server name. */
   mcpServers?: Record<string, AgentSessionMcpServer>;
+  /** Set by the host for sessions that wait for their follow-ups (slices): `send` rejects when the turn fails; codex and copilot also run one turn at a time and an abort discards the queued ones. */
+  serializeTurns?: boolean;
   /**
    * Permission handling for this session only. Omitted = the provider's default (hooks decide).
    * 'ask': the SDK raises every request it can (claude permissionMode 'default', so edits ask too).
