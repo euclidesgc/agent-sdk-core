@@ -20,6 +20,7 @@ export type {
   AgentSessionConfig,
   AgentSessionHooks,
   AgentSessionEffort,
+  AgentSessionIsolation,
   AgentSessionMcpServer,
   AgentSessionPermissions,
   AgentAttachment,

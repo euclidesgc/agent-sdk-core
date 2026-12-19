@@ -373,7 +373,27 @@ export class ClaudeProvider implements AgentProvider {
   async createSession(config: AgentSessionConfig): Promise<AgentSession> {
     const model = config.model || this.modelOverride;
     const effort = config.effort;
-    const mcpServers = config.mcpServers && Object.keys(config.mcpServers).length ? config.mcpServers : undefined;
+    // An isolated session takes only the project's own settings (CLAUDE.md, rules, skills): no user
+    // settings, plugins, auto-memory or claude.ai connectors, and no MCP server but the ones passed
+    // here. `settingSources: ['project']` alone still reads the user's CLAUDE.md when the working
+    // directory is under the home folder, so it is excluded by path. `tools` is the set of built-in
+    // tools the model sees (not an approval list). Without ToolSearch in it the session's MCP tools
+    // load directly; alwaysLoad keeps that explicit.
+    const isolation = config.isolation;
+    const isolationOptions: Partial<ClaudeOptions> = isolation ? {
+      settingSources: ['project'],
+      strictMcpConfig: true,
+      settings: {
+        autoMemoryEnabled: false,
+        disableClaudeAiConnectors: true,
+        ...(isolation.excludeInstructions?.length ? { claudeMdExcludes: isolation.excludeInstructions } : {}),
+      },
+      ...(isolation.tools ? { tools: isolation.tools } : {}),
+    } : {};
+    const sessionMcpServers = config.mcpServers && Object.keys(config.mcpServers).length ? config.mcpServers : undefined;
+    const mcpServers = sessionMcpServers && isolation
+      ? Object.fromEntries(Object.entries(sessionMcpServers).map(([name, server]) => [name, { ...server, alwaysLoad: true }]))
+      : sessionMcpServers;
     // Per-session permissions: 'bypass' skips every check (the SDK requires the explicit
     // allowDangerouslySkipPermissions flag); 'ask' uses 'default' so edits reach canUseTool too;
     // 'auto' is Claude Code's auto mode (a classifier decides; canUseTool only when it cannot).
@@ -425,6 +445,7 @@ export class ClaudeProvider implements AgentProvider {
         options: {
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
+          ...isolationOptions,
           ...(mcpServers ? { mcpServers, allowedTools: Object.keys(mcpServers).map(name => `mcp__${name}`) } : {}),
           cwd: config.workingDirectory,
           permissionMode,

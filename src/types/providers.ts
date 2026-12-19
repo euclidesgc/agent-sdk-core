@@ -32,6 +32,18 @@ export interface AgentSessionMcpServer {
 }
 
 /**
+ * Context isolation of one session. Claude only; the other providers ignore it.
+ * Present = the session loads only the project's settings (CLAUDE.md, rules, skills), with no user
+ * settings, plugins, auto-memory or claude.ai connectors, and no MCP server but `mcpServers`.
+ */
+export interface AgentSessionIsolation {
+  /** Built-in tools the model sees (the SDK `tools` option). Omitted = every built-in tool. */
+  tools?: string[];
+  /** Instruction files (paths or globs) left out even when a parent folder would load them. */
+  excludeInstructions?: string[];
+}
+
+/**
  * Token usage of one session, as the provider's SDK reports it. Every token and cost field is the
  * running total for this AgentSession (all its execute/send calls), so the last report replaces
  * the earlier ones. A field the SDK does not report is left out (never 0).
@@ -92,6 +104,8 @@ export interface AgentSessionConfig {
    * danger-full-access sandbox, copilot approves all, opencode answers every request 'once').
    */
   permissions?: AgentSessionPermissions;
+  /** Context isolation (claude only). Omitted = the SDK loads every settings source, like the CLI. */
+  isolation?: AgentSessionIsolation;
   /** Called with the session's usage totals after each model call that reports usage. */
   onUsage?: (usage: AgentUsageReport) => void;
 }

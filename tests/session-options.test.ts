@@ -92,6 +92,43 @@ describe("Claude permissions 'auto'", () => {
   });
 });
 
+describe('Claude isolation', () => {
+  async function optionsFor(extra: Record<string, unknown>) {
+    claudeQueries.length = 0;
+    const session = await new ClaudeProvider().createSession({ ...base, ...extra } as any);
+    await session.execute('go');
+    return claudeQueries[0].options;
+  }
+
+  it('loads only project settings, strict MCP, no memory or connectors, and the given tools', async () => {
+    const opts = await optionsFor({
+      isolation: { tools: ['Read', 'Bash'], excludeInstructions: ['/home/me/.claude/CLAUDE.md'] },
+      mcpServers: { board: { type: 'http', url: 'http://h/mcp' } },
+    });
+    assert.deepEqual(opts.settingSources, ['project']);
+    assert.equal(opts.strictMcpConfig, true);
+    assert.deepEqual(opts.settings, {
+      autoMemoryEnabled: false, disableClaudeAiConnectors: true, claudeMdExcludes: ['/home/me/.claude/CLAUDE.md'],
+    });
+    assert.deepEqual(opts.tools, ['Read', 'Bash']);
+    assert.deepEqual(opts.mcpServers, { board: { type: 'http', url: 'http://h/mcp', alwaysLoad: true } });
+    assert.deepEqual(opts.allowedTools, ['mcp__board']);
+  });
+
+  it('omits tools and claudeMdExcludes when not given', async () => {
+    const opts = await optionsFor({ isolation: {}, mcpServers: {} });
+    assert.deepEqual(opts.settings, { autoMemoryEnabled: false, disableClaudeAiConnectors: true });
+    assert.equal('tools' in opts, false);
+    assert.equal('mcpServers' in opts, false);
+  });
+
+  it('changes nothing without isolation', async () => {
+    const opts = await optionsFor({ mcpServers: { board: { type: 'http', url: 'http://h/mcp' } } });
+    for (const key of ['settingSources', 'strictMcpConfig', 'settings', 'tools']) assert.equal(key in opts, false);
+    assert.deepEqual(opts.mcpServers, { board: { type: 'http', url: 'http://h/mcp' } });
+  });
+});
+
 describe('claudeCanUseTool', () => {
   it('is undefined without a hook', () => {
     assert.equal(claudeCanUseTool(undefined), undefined);
