@@ -29,7 +29,8 @@ type ClaudeImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/we
 
 type ContentBlock =
   | { type: 'text'; text: string }
-  | { type: 'image'; source: { type: 'base64'; media_type: ClaudeImageMediaType; data: string } };
+  | { type: 'image'; source: { type: 'base64'; media_type: ClaudeImageMediaType; data: string } }
+  | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string }; title?: string };
 
 function normalizeClaudeImageMediaType(mediaType: string): ClaudeImageMediaType | null {
   const normalized = mediaType.toLowerCase().trim().split(';')[0];
@@ -45,6 +46,9 @@ function normalizeClaudeImageMediaType(mediaType: string): ClaudeImageMediaType 
       return null;
   }
 }
+
+/** Largest base64 PDF sent as a document block (a 10 MB file is about 13.4 MB in base64). */
+const MAX_PDF_BASE64 = 15 * 1024 * 1024;
 
 /** Build Claude SDK content blocks from a prompt and optional image attachments. Exported for testing. */
 export function buildContentBlocks(prompt: string, attachments?: AgentAttachment[]): ContentBlock[] {
@@ -67,6 +71,17 @@ export function buildContentBlocks(prompt: string, attachments?: AgentAttachment
         content.push({
           type: 'image',
           source: { type: 'base64', media_type: mediaType, data: att.data },
+        });
+      } else if (att.type === 'base64_blob' && att.data && att.mediaType?.toLowerCase().split(';')[0].trim() === 'application/pdf') {
+        // A PDF goes as a document content block (the API reads its text and pages).
+        if (att.data.length > MAX_PDF_BASE64) {
+          console.warn(`[claude-provider] rejected oversized PDF attachment (${(att.data.length / 1024 / 1024).toFixed(1)}MB)`);
+          continue;
+        }
+        content.push({
+          type: 'document',
+          source: { type: 'base64', media_type: 'application/pdf', data: att.data },
+          ...(att.displayName ? { title: att.displayName } : {}),
         });
       }
     }
@@ -380,6 +395,9 @@ export class ClaudeProvider implements AgentProvider {
     // tools the model sees (not an approval list). Without ToolSearch in it the session's MCP tools
     // load directly; alwaysLoad keeps that explicit.
     const isolation = config.isolation;
+    // Fast mode is a flag-tier settings overlay (`fastMode: true`), merged with the isolation
+    // overlay. Without it the SDK reports fast_mode_state 'off' (sdk_opt_in_required).
+    const fastSettings = config.fastMode ? { fastMode: true } : {};
     const isolationOptions: Partial<ClaudeOptions> = isolation ? {
       settingSources: ['project'],
       strictMcpConfig: true,
@@ -387,9 +405,10 @@ export class ClaudeProvider implements AgentProvider {
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
         ...(isolation.excludeInstructions?.length ? { claudeMdExcludes: isolation.excludeInstructions } : {}),
+        ...fastSettings,
       },
       ...(isolation.tools ? { tools: isolation.tools } : {}),
-    } : {};
+    } : config.fastMode ? { settings: fastSettings } : {};
     const sessionMcpServers = config.mcpServers && Object.keys(config.mcpServers).length ? config.mcpServers : undefined;
     const mcpServers = sessionMcpServers && isolation
       ? Object.fromEntries(Object.entries(sessionMcpServers).map(([name, server]) => [name, { ...server, alwaysLoad: true }]))

@@ -18,7 +18,7 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
   },
 });
 
-const { ClaudeProvider, shellPaths, claudeCanUseTool } = await import('../src/providers/claude.ts');
+const { ClaudeProvider, shellPaths, claudeCanUseTool, buildContentBlocks } = await import('../src/providers/claude.ts');
 const { CopilotProvider } = await import('../src/providers/copilot.ts');
 const { CodexProvider } = await import('../src/providers/codex.ts');
 const { OpenCodeProvider } = await import('../src/providers/opencode.ts');
@@ -327,5 +327,61 @@ describe('OpenCode per-session options', () => {
     await session.destroy();
     assert.deepEqual(answered, [{ path: { id: 'oc', permissionID: 'p1' }, body: { response: 'once' } }]);
     assert.equal(mapped.filter(e => e.type === 'complete').length, 1);
+  });
+});
+
+describe('Claude fast mode', () => {
+  async function optionsFor(extra: Record<string, unknown>) {
+    claudeQueries.length = 0;
+    const session = await new ClaudeProvider().createSession({ ...base, ...extra } as any);
+    await session.execute('go');
+    return claudeQueries[0].options;
+  }
+
+  it('adds the fastMode settings overlay, alone or merged with isolation', async () => {
+    assert.deepEqual((await optionsFor({ fastMode: true })).settings, { fastMode: true });
+    assert.equal('settingSources' in (await optionsFor({ fastMode: true })), false);
+    assert.deepEqual((await optionsFor({ fastMode: true, isolation: {} })).settings, {
+      autoMemoryEnabled: false, disableClaudeAiConnectors: true, fastMode: true,
+    });
+    assert.equal('settings' in (await optionsFor({ fastMode: false })), false);
+  });
+});
+
+describe('Claude PDF attachments', () => {
+  const pdf = Buffer.from('%PDF-1.4 test').toString('base64');
+
+  it('sends a PDF blob as a document block titled by its display name', () => {
+    const blocks = buildContentBlocks('read it', [
+      { type: 'base64_blob', data: pdf, mediaType: 'Application/PDF; charset=binary', displayName: 'spec.pdf' },
+      { type: 'base64_blob', data: pdf, mediaType: 'application/pdf' },
+    ]);
+    assert.deepEqual(blocks, [
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf }, title: 'spec.pdf' },
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } },
+      { type: 'text', text: 'read it' },
+    ]);
+  });
+
+  it('skips other blobs and PDFs over 15 MB of base64', () => {
+    const warn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+      const blocks = buildContentBlocks('x', [
+        { type: 'base64_blob', data: 'aGk=', mediaType: 'text/plain' },
+        { type: 'base64_blob', data: 'a'.repeat(15 * 1024 * 1024 + 1), mediaType: 'application/pdf' },
+      ]);
+      assert.deepEqual(blocks, [{ type: 'text', text: 'x' }]);
+      assert.ok(warnings.some(w => w.includes('oversized PDF')));
+    } finally { console.warn = warn; }
+  });
+
+  it('passes the document block to the query prompt', async () => {
+    claudeQueries.length = 0;
+    const session = await new ClaudeProvider().createSession(base);
+    await session.execute('go', [{ type: 'base64_blob', data: pdf, mediaType: 'application/pdf', displayName: 'a.pdf' }]);
+    const first = await claudeQueries[0].prompt.next();
+    assert.equal(first.value.message.content[0].type, 'document');
   });
 });

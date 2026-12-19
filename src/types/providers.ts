@@ -106,6 +106,8 @@ export interface AgentSessionConfig {
   permissions?: AgentSessionPermissions;
   /** Context isolation (claude only). Omitted = the SDK loads every settings source, like the CLI. */
   isolation?: AgentSessionIsolation;
+  /** Claude fast mode for this session (SDK settings overlay `fastMode: true`); other providers ignore it. */
+  fastMode?: boolean;
   /** Called with the session's usage totals after each model call that reports usage. */
   onUsage?: (usage: AgentUsageReport) => void;
 }
